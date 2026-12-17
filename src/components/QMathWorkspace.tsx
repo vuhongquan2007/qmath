@@ -34,9 +34,10 @@ import type {
 import ExamTaker from "./ExamTaker";
 import ExamReview from "./ExamReview";
 import TutorAnalytics from "./TutorAnalytics";
+import AssignmentWorkspace from "./AssignmentWorkspace";
 
 type Role = "student" | "tutor";
-type Area = "exams" | "results" | "materials";
+type Area = "exams" | "results" | "materials" | "assignments";
 type Account = { role: Role; id: string; name: string; classGroup?: string };
 type ExamDraft = {
   id?: string;
@@ -1437,7 +1438,9 @@ export default function QMathWorkspace() {
   };
 
   const title =
-    area === "exams"
+    area === "assignments"
+      ? "Bài tập"
+      : area === "exams"
       ? "Thi thử"
       : area === "results"
         ? "Kết quả học tập"
@@ -1472,7 +1475,7 @@ export default function QMathWorkspace() {
             className={`qm-nav${mobileMenu ? " is-open" : ""}`}
             aria-label="Điều hướng chính"
           >
-            {(["exams", "results", "materials"] as Area[]).map((item) => (
+            {(["exams", "results", "materials", "assignments"] as Area[]).map((item) => (
               <button
                 key={item}
                 type="button"
@@ -1483,7 +1486,9 @@ export default function QMathWorkspace() {
                   ? "Thi thử"
                   : item === "results"
                     ? "Kết quả"
-                    : "Tài liệu"}
+                    : item === "materials"
+                      ? "Tài liệu"
+                      : "Bài tập"}
               </button>
             ))}
           </nav>
@@ -1632,6 +1637,8 @@ export default function QMathWorkspace() {
             student={review.student}
             onClose={() => setReview(null)}
           />
+        ) : area === "assignments" ? (
+          <AssignmentWorkspace account={account} />
         ) : (
           <div className="qm-dashboard">
             <div className="qm-page-heading">

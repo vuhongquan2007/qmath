@@ -71,6 +71,43 @@ export interface Assignment {
   closeTime?: string; // Closing time for the exam, format YYYY-MM-DDTHH:mm
 }
 
+export type AssignmentQuestionMethod = "essay" | "single-choice" | "multiple-choice";
+
+export interface AssignmentAttachment {
+  id: string;
+  name: string;
+  type: string;
+  size: number;
+  data: string;
+}
+
+export interface AssignmentQuestion {
+  id: string;
+  method: AssignmentQuestionMethod;
+  content: string;
+  options: string[];
+  correctOptions: number[];
+}
+
+export interface LearningAssignment {
+  id: string;
+  title: string;
+  description: string;
+  durationMinutes: number;
+  autoSubmitOnTimeout: boolean;
+  questions: AssignmentQuestion[];
+  createdAt: string;
+}
+
+export interface LearningAssignmentSubmission {
+  id: string;
+  assignmentId: string;
+  studentId: string;
+  submittedAt: string;
+  answers: Record<string, string | number[]>;
+  attachments: Record<string, AssignmentAttachment[]>;
+}
+
 export interface StudentAnswers {
   partI: { [questionId: string]: number }; // questionId -> index of selected option (0..3)
   partII: { [questionId: string]: { [statementIndex: number]: boolean | null } }; // questionId -> {0: true/false, 1: true/false...}
