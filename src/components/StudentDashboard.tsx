@@ -5,6 +5,29 @@ import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, CartesianG
 import ConfirmModal from "./ConfirmModal";
 import { openBase64InNewTab } from "../utils/fileHelpers";
 
+const savedStudentCredentialsKey = "qmath_saved_student_credentials";
+
+function getSavedStudentCredentials(): { id: string; password: string } | null {
+  try {
+    const saved = localStorage.getItem(savedStudentCredentialsKey);
+    if (!saved) return null;
+    const parsed: unknown = JSON.parse(saved);
+    if (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      "id" in parsed &&
+      "password" in parsed &&
+      typeof parsed.id === "string" &&
+      typeof parsed.password === "string"
+    ) {
+      return { id: parsed.id, password: parsed.password };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 interface StudentDashboardProps {
   students: Student[];
   assignments: Assignment[];
@@ -31,13 +54,15 @@ export default function StudentDashboard({
   onUpdateStudent,
 }: StudentDashboardProps) {
   const [savedStudentId, setSavedStudentId] = useState<string>(() => {
-    return localStorage.getItem("qmath_saved_student_id") || "";
+    return getSavedStudentCredentials()?.id || localStorage.getItem("qmath_saved_student_id") || "";
   });
   const [studentIdInput, setStudentIdInput] = useState(() => {
-    return localStorage.getItem("qmath_saved_student_id") || "";
+    return getSavedStudentCredentials()?.id || localStorage.getItem("qmath_saved_student_id") || "";
   });
-  const [passwordInput, setPasswordInput] = useState("");
-  const [rememberMe, setRememberMe] = useState(true);
+  const [passwordInput, setPasswordInput] = useState(() => getSavedStudentCredentials()?.password || "");
+  const [rememberMe, setRememberMe] = useState(() =>
+    Boolean(getSavedStudentCredentials() || localStorage.getItem("qmath_saved_student_id")),
+  );
   const [loginError, setLoginError] = useState("");
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   const [showStartExamConfirm, setShowStartExamConfirm] = useState<Assignment | null>(null);
@@ -72,10 +97,14 @@ export default function StudentDashboard({
 
       if (rememberMe) {
         localStorage.setItem("qmath_saved_student_id", matched.id);
+        localStorage.setItem(savedStudentCredentialsKey, JSON.stringify({ id: matched.id, password: targetPassword }));
         setSavedStudentId(matched.id);
+        setStudentIdInput(matched.id);
       } else {
         localStorage.removeItem("qmath_saved_student_id");
+        localStorage.removeItem(savedStudentCredentialsKey);
         setSavedStudentId("");
+        setStudentIdInput(targetId);
       }
 
       setPasswordInput("");
@@ -105,8 +134,11 @@ export default function StudentDashboard({
                   type="button"
                   onClick={() => {
                     localStorage.removeItem("qmath_saved_student_id");
+                    localStorage.removeItem(savedStudentCredentialsKey);
                     setSavedStudentId("");
                     setStudentIdInput("");
+                    setPasswordInput("");
+                    setRememberMe(false);
                   }}
                   className="text-[11px] font-black text-rose-600 hover:underline"
                 >
@@ -153,7 +185,15 @@ export default function StudentDashboard({
               <input
                 type="checkbox"
                 checked={rememberMe}
-                onChange={(e) => setRememberMe(e.target.checked)}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setRememberMe(checked);
+                  if (!checked) {
+                    localStorage.removeItem("qmath_saved_student_id");
+                    localStorage.removeItem(savedStudentCredentialsKey);
+                    setSavedStudentId("");
+                  }
+                }}
                 className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 border-slate-300"
               />
               <span className="text-xs text-slate-500 font-bold">Lưu thông tin đăng nhập</span>

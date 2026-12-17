@@ -1076,6 +1076,25 @@ body {
   box-shadow: 0 0 0 3px rgb(76 139 232 / 16%);
 }
 
+.qmath-login .qmath-login-remember {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  color: #aebbd2;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.qmath-login .qmath-login-remember input[type="checkbox"] {
+  width: 16px;
+  min-height: 16px;
+  margin: 0;
+  padding: 0;
+  accent-color: #5797f2;
+  cursor: pointer;
+}
+
 .qmath-login button {
   min-height: 48px;
   margin-top: 5px;

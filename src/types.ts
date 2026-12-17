@@ -24,8 +24,11 @@ export interface QuestionPartI {
   id: string;
   questionNumber: number;
   content: string; // LaTeX formatted string
-  options: string[]; // exactly 4 choices (A, B, C, D)
-  correctOption: number; // 0, 1, 2, 3 corresponding to A, B, C, D
+  options: string[];
+  correctOption: number; // zero-based option index
+  correctOptions?: number[];
+  multipleSelect?: boolean;
+  points?: number;
   explanation?: string;
 }
 
@@ -39,6 +42,7 @@ export interface QuestionPartII {
   questionNumber: number;
   content: string; // LaTeX formatted root problem context
   statements: StatementPartII[]; // exactly 4 sub-questions (a, b, c, d)
+  points?: number;
   explanation?: string;
 }
 
@@ -47,6 +51,9 @@ export interface QuestionPartIII {
   questionNumber: number;
   content: string; // LaTeX formatted question description
   correctAnswer: string; // numeric value represented as string (e.g., "1.5", "-4")
+  correctAnswers?: string[];
+  isEssay?: boolean;
+  points?: number;
   explanation?: string;
 }
 
@@ -71,7 +78,7 @@ export interface Assignment {
   closeTime?: string; // Closing time for the exam, format YYYY-MM-DDTHH:mm
 }
 
-export type AssignmentQuestionMethod = "essay" | "single-choice" | "multiple-choice";
+export type AssignmentQuestionMethod = "essay" | "fill-blank" | "single-choice" | "multiple-choice";
 
 export interface AssignmentAttachment {
   id: string;
@@ -87,7 +94,12 @@ export interface AssignmentQuestion {
   content: string;
   options: string[];
   correctOptions: number[];
+  answerText?: string;
+  points?: number;
+  explanation?: string;
 }
+
+export type LearningAssignmentAnswer = string | string[] | number[];
 
 export interface LearningAssignment {
   id: string;
@@ -104,14 +116,39 @@ export interface LearningAssignmentSubmission {
   assignmentId: string;
   studentId: string;
   submittedAt: string;
-  answers: Record<string, string | number[]>;
+  answers: Record<string, LearningAssignmentAnswer>;
   attachments: Record<string, AssignmentAttachment[]>;
+  score?: number;
+  gradingSummary?: AssignmentGradingSummary;
+  feedback?: string;
+  gradedAt?: string;
+  gradedBy?: string;
+}
+
+export interface LearningAssignmentDraft {
+  assignmentId: string;
+  studentId: string;
+  answers: Record<string, LearningAssignmentAnswer>;
+  attachments: Record<string, AssignmentAttachment[]>;
+  deadline: number | null;
+  updatedAt: string;
+}
+
+export interface AssignmentGradingSummary {
+  totalQuestions: number;
+  autoGradableQuestions: number;
+  correctCount: number;
+  score?: number;
+  maxScore?: number;
+  totalMaxScore?: number;
+  essayScores?: Record<string, number>;
+  questionResults: Record<string, boolean | null>;
 }
 
 export interface StudentAnswers {
-  partI: { [questionId: string]: number }; // questionId -> index of selected option (0..3)
+  partI: { [questionId: string]: number | number[] }; // questionId -> selected option index or indices
   partII: { [questionId: string]: { [statementIndex: number]: boolean | null } }; // questionId -> {0: true/false, 1: true/false...}
-  partIII: { [questionId: string]: string }; // questionId -> numeric typed answer (e.g., "3.5")
+  partIII: { [questionId: string]: string | string[] }; // questionId -> answer text or slot answers
 }
 
 export interface GradedAttemptDetails {
@@ -127,6 +164,7 @@ export interface GradedAttemptDetails {
     } 
   };
   partIIIResult: { [questionId: string]: boolean }; // questionId -> correct or not
+  essayScores?: { [questionId: string]: number };
 }
 
 export interface ExamAttempt {

@@ -11,6 +11,28 @@ import ConfirmModal from "./components/ConfirmModal";
 
 type AppRoute = "home" | "login" | "portal";
 type Persona = "student" | "tutor";
+const savedTutorCredentialsKey = "qmath_saved_tutor_credentials";
+
+function getSavedTutorCredentials(): { username: string; password: string } | null {
+  try {
+    const saved = localStorage.getItem(savedTutorCredentialsKey);
+    if (!saved) return null;
+    const parsed: unknown = JSON.parse(saved);
+    if (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      "username" in parsed &&
+      "password" in parsed &&
+      typeof parsed.username === "string" &&
+      typeof parsed.password === "string"
+    ) {
+      return { username: parsed.username, password: parsed.password };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
 
 const getRouteFromPath = (): AppRoute => {
   if (window.location.pathname === "/login") return "login";
@@ -139,8 +161,9 @@ export default function App() {
   const [persona, setPersona] = useState<Persona>(() => (localStorage.getItem("qmath_persona") as Persona) || "student");
   const [appRoute, setAppRoute] = useState<AppRoute>(getRouteFromPath);
   const [isTutorAuth, setIsTutorAuth] = useState<boolean>(() => localStorage.getItem("qmath_tutor_auth") === "true");
-  const [tutorUsernameInput, setTutorUsernameInput] = useState("");
-  const [tutorPasswordInput, setTutorPasswordInput] = useState("");
+  const [tutorUsernameInput, setTutorUsernameInput] = useState(() => getSavedTutorCredentials()?.username || "");
+  const [tutorPasswordInput, setTutorPasswordInput] = useState(() => getSavedTutorCredentials()?.password || "");
+  const [rememberTutorLogin, setRememberTutorLogin] = useState(() => Boolean(getSavedTutorCredentials()));
   const [tutorLoginError, setTutorLoginError] = useState("");
   const [currentStudent, setCurrentStudent] = useState<Student | null>(() => {
     try {
@@ -204,6 +227,14 @@ export default function App() {
       return;
     }
 
+    if (rememberTutorLogin) {
+      localStorage.setItem(savedTutorCredentialsKey, JSON.stringify({
+        username: tutorUsernameInput.trim(),
+        password: tutorPasswordInput,
+      }));
+    } else {
+      localStorage.removeItem(savedTutorCredentialsKey);
+    }
     setIsTutorAuth(true);
     localStorage.setItem("qmath_tutor_auth", "true");
     navigateTo("portal");
@@ -482,6 +513,18 @@ export default function App() {
                       onChange={(event) => setTutorPasswordInput(event.target.value)}
                       required
                     />
+                    <label className="qmath-login-remember">
+                      <input
+                        type="checkbox"
+                        checked={rememberTutorLogin}
+                        onChange={(event) => {
+                          const checked = event.target.checked;
+                          setRememberTutorLogin(checked);
+                          if (!checked) localStorage.removeItem(savedTutorCredentialsKey);
+                        }}
+                      />
+                      <span>Lưu thông tin đăng nhập</span>
+                    </label>
                     {tutorLoginError && <p className="qmath-login-error" role="alert">{tutorLoginError}</p>}
                     <button type="submit">Xác thực đăng nhập</button>
                   </form>

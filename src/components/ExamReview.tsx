@@ -6,17 +6,23 @@ import {
   HelpCircle, FileText, Clock, Lock, X, Loader2 
 } from "lucide-react";
 import { base64ToBlobUrl } from "../utils/fileHelpers";
+import { getExamNonEssayPoints, getExamQuestionPoints, getExamTotalPoints } from "../data/sampleExams";
 
 interface ExamReviewProps {
   attempt: ExamAttempt;
   assignment: Assignment;
   student: Student;
+  canGrade?: boolean;
+  onSaveGrades?: (scores: Record<string, number>) => Promise<boolean>;
   onClose: () => void;
 }
 
-export default function ExamReview({ attempt, assignment, student, onClose }: ExamReviewProps) {
+export default function ExamReview({ attempt, assignment, student, canGrade = false, onSaveGrades, onClose }: ExamReviewProps) {
   const [filterPart, setFilterPart] = useState<"all" | "partI" | "partII" | "partIII">("all");
   const [pdfBlobUrl, setPdfBlobUrl] = useState<string>("");
+  const [essayDrafts, setEssayDrafts] = useState<Record<string, string>>({});
+  const [savingGrades, setSavingGrades] = useState(false);
+  const [gradeMessage, setGradeMessage] = useState("");
 
   // --- 1. CHỐT CHẶN AN TOÀN TUYỆT ĐỐI ĐỂ CHỐNG TRẮNG TRANG ---
   if (!attempt || !assignment) {
@@ -48,7 +54,46 @@ export default function ExamReview({ attempt, assignment, student, onClose }: Ex
 
   const getSubscorePercent = (score: number | undefined, max: number) => {
     const s = score || 0;
-    return Math.round((s / max) * 100);
+    return max > 0 ? Math.round((s / max) * 100) : 0;
+  };
+  const essayQuestions = assignment.partIIIQuestions.filter((question) => question.isEssay);
+  const questionPoints = getExamQuestionPoints(assignment);
+  const totalPoints = getExamTotalPoints(assignment);
+  const nonEssayPoints = getExamNonEssayPoints(assignment);
+  const hasPendingEssays = essayQuestions.some((question) =>
+    attempt.gradedDetails.essayScores?.[question.id] === undefined,
+  );
+  const saveEssayGrades = async () => {
+    if (!onSaveGrades || !essayQuestions.length) return;
+    const scores: Record<string, number> = {};
+    for (const question of essayQuestions) {
+      const current = essayDrafts[question.id];
+      const saved = attempt.gradedDetails.essayScores?.[question.id];
+      const raw = current ?? (saved === undefined ? "" : String(saved));
+      const parsed = Number(raw);
+      if (!raw.trim() || !Number.isFinite(parsed)) {
+        setGradeMessage(`Nhập điểm hợp lệ cho câu ${question.questionNumber}.`);
+        return;
+      }
+      const maximum = questionPoints[question.id];
+      if (parsed < 0 || parsed > maximum) {
+        setGradeMessage(`Điểm câu ${question.questionNumber} phải từ 0 đến ${maximum}.`);
+        return;
+      }
+      scores[question.id] = parsed;
+    }
+    setSavingGrades(true);
+    setGradeMessage("");
+    try {
+      if (await onSaveGrades(scores)) {
+        setEssayDrafts({});
+        setGradeMessage("Đã trả điểm và cập nhật tổng điểm.");
+      } else {
+        setGradeMessage("Không lưu được điểm. Vui lòng kiểm tra thông báo và thử lại.");
+      }
+    } finally {
+      setSavingGrades(false);
+    }
   };
 
   return (
@@ -129,24 +174,54 @@ export default function ExamReview({ attempt, assignment, student, onClose }: Ex
             <div className="flex items-center justify-center bg-slate-50 p-6 rounded-2xl border border-slate-100">
                <div className="text-center">
                   <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Điểm Số</p>
-                  <p className={`text-5xl font-black ${attempt?.score >= 8.0 ? "text-emerald-600" : (attempt?.score >= 5 ? "text-amber-500" : "text-rose-500")}`}>
-                    {(attempt?.score ?? 0).toFixed(2)}
+                  <p className={`text-5xl font-black ${hasPendingEssays ? "text-amber-500" : attempt.score >= 8.0 ? "text-emerald-600" : (attempt.score >= 5 ? "text-amber-500" : "text-rose-500")}`}>
+                    {(attempt?.score ?? 0).toFixed(2)} / {(hasPendingEssays ? nonEssayPoints : totalPoints).toFixed(2)}
                   </p>
-                  <p className="text-[10px] font-bold text-slate-400 mt-1 uppercase">Đúng {attempt?.correctCount || 0}/{attempt?.totalQuestions || 0} câu</p>
+                  <p className="text-[10px] font-bold text-slate-400 mt-1 uppercase">{hasPendingEssays ? "Điểm không tự luận · phần tự luận đang chờ chấm" : `Đúng ${attempt?.correctCount || 0}/${attempt?.totalQuestions || 0} câu`}</p>
                </div>
             </div>
+
+            {canGrade && essayQuestions.length > 0 && (
+              <section className="rounded-2xl border border-amber-200 bg-amber-50/70 p-4 shadow-sm">
+                <h3 className="text-sm font-black text-amber-900">Chấm câu tự luận</h3>
+                <p className="mt-1 text-[11px] text-amber-800">Nhập điểm cho từng câu. Điểm tối đa được hiển thị bên cạnh.</p>
+                <div className="mt-3 grid gap-3">
+                  {essayQuestions.map((question) => {
+                    const maximum = questionPoints[question.id];
+                    return (
+                      <label key={question.id} className="grid grid-cols-[1fr_110px] items-center gap-3 rounded-xl border border-amber-100 bg-white p-3 text-xs font-bold text-slate-700">
+                        <span>Câu {question.questionNumber} <small className="ml-1 font-semibold text-slate-500">/ {maximum} điểm</small></span>
+                        <input
+                          type="number"
+                          min="0"
+                          max={maximum}
+                          step="any"
+                          value={essayDrafts[question.id] ?? (attempt.gradedDetails.essayScores?.[question.id] === undefined ? "" : String(attempt.gradedDetails.essayScores[question.id]))}
+                          onChange={(event) => setEssayDrafts((current) => ({ ...current, [question.id]: event.target.value }))}
+                          className="min-w-0 rounded-lg border border-slate-200 px-2 py-2 text-sm font-bold outline-none focus:border-indigo-500"
+                        />
+                      </label>
+                    );
+                  })}
+                </div>
+                {gradeMessage && <p role="status" className="mt-3 text-xs font-bold text-amber-900">{gradeMessage}</p>}
+                <button type="button" onClick={() => void saveEssayGrades()} disabled={savingGrades} className="mt-3 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-black text-white disabled:opacity-50">
+                  {savingGrades ? "Đang lưu..." : "Trả điểm"}
+                </button>
+              </section>
+            )}
 
             {/* Subscores Grid */}
             <div className="grid grid-cols-1 gap-3">
               {[
-                { label: "PHẦN I", score: attempt?.gradedDetails?.scorePartI, max: 3.0, color: "bg-indigo-600" },
-                { label: "PHẦN II", score: attempt?.gradedDetails?.scorePartII, max: 4.0, color: "bg-emerald-500" },
-                { label: "PHẦN III", score: attempt?.gradedDetails?.scorePartIII, max: 3.0, color: "bg-amber-500" }
+                { label: "PHẦN I", score: attempt?.gradedDetails?.scorePartI, max: assignment.partIQuestions.reduce((sum, question) => sum + questionPoints[question.id], 0), color: "bg-indigo-600" },
+                { label: "PHẦN II", score: attempt?.gradedDetails?.scorePartII, max: assignment.partIIQuestions.reduce((sum, question) => sum + questionPoints[question.id], 0), color: "bg-emerald-500" },
+                { label: "PHẦN III", score: attempt?.gradedDetails?.scorePartIII, max: assignment.partIIIQuestions.filter((question) => !hasPendingEssays || !question.isEssay).reduce((sum, question) => sum + questionPoints[question.id], 0), color: "bg-amber-500" }
               ].map((p, idx) => (
                 <div key={idx} className="p-3 bg-white border border-slate-100 rounded-xl">
                   <div className="flex justify-between items-center mb-1.5">
                     <span className="text-[10px] font-black text-slate-500 uppercase">{p.label}</span>
-                    <span className="text-xs font-black text-slate-700">{(p.score ?? 0).toFixed(2)} / {p.max.toFixed(1)}đ</span>
+                    <span className="text-xs font-black text-slate-700">{(p.score ?? 0).toFixed(2)} / {p.max.toFixed(2)}đ</span>
                   </div>
                   <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden">
                     <div className={`${p.color} h-full transition-all duration-1000`} style={{ width: `${getSubscorePercent(p.score, p.max)}%` }} />
@@ -171,6 +246,10 @@ export default function ExamReview({ attempt, assignment, student, onClose }: Ex
             {/* PART I */}
             {(filterPart === "all" || filterPart === "partI") && (assignment?.partIQuestions || []).map((q) => {
               const studentChoice = attempt?.answers?.partI?.[q.id];
+              const selectedOptions = Array.isArray(studentChoice)
+                ? studentChoice
+                : studentChoice === undefined ? [] : [studentChoice];
+              const correctOptions = q.correctOptions?.length ? q.correctOptions : [q.correctOption];
               const isCorrect = attempt?.gradedDetails?.partIResult?.[q.id];
               const borderStyle = isLocked ? "border-slate-200" : (isCorrect ? "border-emerald-200" : "border-rose-200");
 
@@ -183,8 +262,8 @@ export default function ExamReview({ attempt, assignment, student, onClose }: Ex
                   <div className="text-xs font-bold leading-relaxed"><MathText text={q.content} /></div>
                   <div className="grid grid-cols-2 gap-2">
                     {(q.options || []).map((opt, idx) => {
-                      const isSelected = idx === studentChoice;
-                      const isCorrectOption = idx === q.correctOption;
+                      const isSelected = selectedOptions.includes(idx);
+                      const isCorrectOption = correctOptions.includes(idx);
                       let optStyle = "bg-slate-50 text-slate-500";
                       if (!isLocked) {
                         if (isCorrectOption) optStyle = "bg-emerald-50 border-emerald-300 text-emerald-800 font-bold";
@@ -251,28 +330,35 @@ export default function ExamReview({ attempt, assignment, student, onClose }: Ex
             {(filterPart === "all" || filterPart === "partIII") && (assignment?.partIIIQuestions || []).map((q) => {
               const studentAns = attempt?.answers?.partIII?.[q.id];
               const isCorrect = attempt?.gradedDetails?.partIIIResult?.[q.id];
-              const borderStyle = isLocked ? "border-slate-200" : (isCorrect ? "border-emerald-200" : "border-rose-200");
+              const isEssayPending = q.isEssay && attempt.gradedDetails.essayScores?.[q.id] === undefined;
+              const borderStyle = isLocked || isEssayPending ? "border-slate-200" : (isCorrect ? "border-emerald-200" : "border-rose-200");
 
               return (
                 <div key={q.id} className={`bg-white rounded-xl border p-4 space-y-3 ${borderStyle}`}>
                   <div className="flex justify-between items-center">
-                    <span className="text-[10px] font-black bg-slate-100 px-2 py-1 rounded">CÂU {q.questionNumber} (SỐ)</span>
-                    {!isLocked && (isCorrect ? <CheckCircle2 size={16} className="text-emerald-500"/> : <XCircle size={16} className="text-rose-500"/>)}
+                    <span className="text-[10px] font-black bg-slate-100 px-2 py-1 rounded">CÂU {q.questionNumber} ({q.isEssay ? "TỰ LUẬN" : "SỐ"})</span>
+                    {!isLocked && !isEssayPending && (isCorrect ? <CheckCircle2 size={16} className="text-emerald-500"/> : <XCircle size={16} className="text-rose-500"/>)}
                   </div>
                   <div className="text-xs font-bold"><MathText text={q.content} /></div>
                   <div className="flex gap-4 p-3 bg-slate-50 rounded-lg border text-[10px]">
                     {!isLocked && (
                       <div className="flex-1 border-r border-slate-200">
                         <p className="text-slate-400 font-bold mb-1 uppercase">Đáp án đúng</p>
-                        <p className="text-indigo-600 font-black text-sm">{q.correctAnswer}</p>
+                        <p className="text-indigo-600 font-black text-sm">{q.isEssay ? "Chấm theo bài làm" : (q.correctAnswers?.join(", ") || q.correctAnswer)}</p>
                       </div>
                     )}
                     <div className="flex-1">
                       <p className="text-slate-400 font-bold mb-1 uppercase">Bạn ghi</p>
                       <p className={`${!isLocked ? (isCorrect ? "text-emerald-600" : "text-rose-600") : "text-indigo-600"} font-black text-sm`}>
-                        {studentAns || "Trống"}
+                        {Array.isArray(studentAns) ? studentAns.join(" · ") || "Trống" : studentAns || "Trống"}
                       </p>
                     </div>
+                    {q.isEssay && attempt.gradedDetails.essayScores?.[q.id] !== undefined && (
+                      <div className="flex-1">
+                        <p className="text-slate-400 font-bold mb-1 uppercase">Điểm tự luận</p>
+                        <p className="text-emerald-700 font-black text-sm">{attempt.gradedDetails.essayScores[q.id]} / {questionPoints[q.id]}</p>
+                      </div>
+                    )}
                   </div>
                   {!isLocked && q.explanation && (
                     <div className="bg-slate-50 p-4 rounded-xl border border-dashed border-slate-200 text-xs text-slate-600">

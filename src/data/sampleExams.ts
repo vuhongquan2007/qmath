@@ -287,26 +287,40 @@ DEFAULT_ASSIGNMENTS[0].partIIQuestions[3].statements[3] = {
 };
 DEFAULT_ASSIGNMENTS[0].partIIIQuestions[5].content = "Một xưởng cơ khí sản xuất các bể chứa nước dạng hình hộp chữ nhật không nắp có thể tích $V = 36 \\text{ m}^3$, đáy bể là hình chữ nhật có chiều dài gấp đôi chiều rộng. Tìm chiều rộng (mét) của đáy bể để diện tích tôn dùng để làm bể đạt giá trị nhỏ nhất.";
 
-/**
- * Grading calculation matching the official Vietnam National High School Graduation Exam (THPTQG) Math format:
- * - Part I: 12 multiple choice questions, each is 0.25 pt. Total 3.0 pts.
- * - Part II: 4 True/False questions. Each question has 4 sub-questions (a,b,c,d).
- *   - Correct 1 sub-question: 0.1 pt
- *   - Correct 2 sub-questions: 0.25 pt
- *   - Correct 3 sub-questions: 0.5 pt
- *   - Correct 4 sub-questions: 1.0 pt
- *   Total 4.0 pts.
- * - Part III: 6 short answer questions. Each is 0.5 pt. Total 3.0 pts.
- * 
- * Total maximum score: 10.0 pts.
- */
+export function getExamQuestionPoints(assignment: Assignment): Record<string, number> {
+  const questions = [
+    ...assignment.partIQuestions,
+    ...assignment.partIIQuestions,
+    ...assignment.partIIIQuestions,
+  ];
+  const defaultPoints = questions.length ? 10 / questions.length : 0;
+  return Object.fromEntries(questions.map((question) => [
+    question.id,
+    Number.isFinite(question.points) && (question.points || 0) > 0
+      ? question.points as number
+      : defaultPoints,
+  ]));
+}
+
+export function getExamTotalPoints(assignment: Assignment): number {
+  return Object.values(getExamQuestionPoints(assignment)).reduce((total, points) => total + points, 0);
+}
+
+export function getExamNonEssayPoints(assignment: Assignment): number {
+  const points = getExamQuestionPoints(assignment);
+  return [
+    ...assignment.partIQuestions.map((question) => points[question.id]),
+    ...assignment.partIIQuestions.map((question) => points[question.id]),
+    ...assignment.partIIIQuestions.filter((question) => !question.isEssay).map((question) => points[question.id]),
+  ].reduce((total, value) => total + value, 0);
+}
+
 export function gradeExamAttempt(
   assignment: Assignment,
   answers: StudentAnswers,
-  studentId: string
+  studentId: string,
+  essayScores: Record<string, number> = {},
 ): ExamAttempt {
-  const examType = assignment.examType || "THPTQG";
-
   let scorePartI = 0;
   let scorePartII = 0;
   let scorePartIII = 0;
@@ -329,17 +343,23 @@ export function gradeExamAttempt(
   let totalPartIIStatementsCount = totalPartIICount * 4;
   let correctPartIIStatementsCount = 0;
 
-  let correctPartIIIDetails: { [qId: string]: boolean } = {};
   let correctPartIIICount = 0;
-  let totalPartIIICount = assignment.partIIIQuestions.length;
+  const savedEssayScores: Record<string, number> = {};
+  const questionPoints = getExamQuestionPoints(assignment);
 
   // 1. Grade Part I (Multiple Choice)
   assignment.partIQuestions.forEach((q) => {
     const studentAnswer = answers.partI[q.id];
-    const isCorrect = studentAnswer !== undefined && studentAnswer === q.correctOption;
+    const correctOptions = q.correctOptions?.length ? q.correctOptions : [q.correctOption];
+    const selectedOptions = Array.isArray(studentAnswer) ? studentAnswer : studentAnswer === undefined ? [] : [studentAnswer];
+    const sortedCorrectOptions = [...correctOptions].sort((left, right) => left - right);
+    const sortedSelectedOptions = [...selectedOptions].sort((left, right) => left - right);
+    const isCorrect = sortedSelectedOptions.length === sortedCorrectOptions.length &&
+      sortedSelectedOptions.every((option, index) => option === sortedCorrectOptions[index]);
     partIResult[q.id] = isCorrect;
     if (isCorrect) {
       correctPartICount++;
+      scorePartI += questionPoints[q.id];
     }
   });
 
@@ -361,189 +381,60 @@ export function gradeExamAttempt(
 
     partIIDetail[q.id] = {
       correctCount: questionCorrectCount,
-      points: 0, // Will be filled below based on exam type
+      points: questionPoints[q.id] * (questionCorrectCount / 4),
       results
     };
+    scorePartII += partIIDetail[q.id].points;
   });
 
   // 3. Grade Part III (Short Answer)
   assignment.partIIIQuestions.forEach((q) => {
     const studentAns = answers.partIII[q.id];
-    
-    // Normalize and clean answers (remove spaces, commas to dots, lower case)
-    const normalizedStudent = (studentAns || "")
-      .trim()
-      .replace(/\s+/g, "")
-      .replace(/,/g, ".");
-      
-    const normalizedCorrect = q.correctAnswer
-      .trim()
-      .replace(/\s+/g, "")
-      .replace(/,/g, ".");
+    if (q.isEssay) {
+      const maximum = questionPoints[q.id];
+      const submittedScore = essayScores[q.id];
+      const score = Number.isFinite(submittedScore)
+        ? Math.min(maximum, Math.max(0, submittedScore))
+        : 0;
+      if (Number.isFinite(submittedScore)) savedEssayScores[q.id] = score;
+      scorePartIII += score;
+      const isCorrect = score >= maximum;
+      partIIIResult[q.id] = isCorrect;
+      if (isCorrect) correctPartIIICount++;
+      return;
+    }
 
-    const isCorrect = normalizedStudent !== "" && normalizedStudent === normalizedCorrect;
+    const markerCount = Array.from(q.content.matchAll(/\(?\s*vị trí điền\s*\d+\s*\)?/gi)).length;
+    const expectedCount = Math.max(q.correctAnswers?.length || 0, markerCount, 1);
+    const expectedAnswers = q.correctAnswers?.length
+      ? q.correctAnswers
+      : expectedCount > 1
+        ? q.correctAnswer.split(/\r?\n|\|/).map((value) => value.trim())
+        : [q.correctAnswer];
+    let submittedAnswers: string[];
+    if (Array.isArray(studentAns)) {
+      submittedAnswers = studentAns;
+    } else {
+      const text = studentAns || "";
+      try {
+        const parsed: unknown = JSON.parse(text);
+        submittedAnswers = Array.isArray(parsed) && parsed.every((value) => typeof value === "string")
+          ? parsed
+          : expectedCount > 1 ? text.split(/\r?\n|\|/) : [text];
+      } catch {
+        submittedAnswers = expectedCount > 1 ? text.split(/\r?\n|\|/) : [text];
+      }
+    }
+    const normalize = (value: string) => value.trim().replace(/\s+/g, "").replace(/,/g, ".").toLocaleLowerCase();
+    const isCorrect = expectedAnswers.length === expectedCount &&
+      submittedAnswers.length === expectedCount &&
+      submittedAnswers.every((answer, index) => Boolean(normalize(answer)) && normalize(answer) === normalize(expectedAnswers[index]));
     partIIIResult[q.id] = isCorrect;
     if (isCorrect) {
       correctPartIIICount++;
+      scorePartIII += questionPoints[q.id];
     }
   });
-
-  // Apply scoring system rules
-  if (examType === "THPTQG") {
-    // --- THPTQG Rules (Direct Sum, Max 10.0) ---
-    // Part I: 0.25 pts each
-    scorePartI = correctPartICount * 0.25;
-
-    // Part II: 1/4 = 0.1, 2/4 = 0.25, 3/4 = 0.5, 4/4 = 1.0
-    assignment.partIIQuestions.forEach((q) => {
-      const detail = partIIDetail[q.id];
-      let pts = 0;
-      if (detail.correctCount === 1) pts = 0.1;
-      else if (detail.correctCount === 2) pts = 0.25;
-      else if (detail.correctCount === 3) pts = 0.5;
-      else if (detail.correctCount === 4) pts = 1.0;
-      detail.points = pts;
-      scorePartII += pts;
-    });
-
-    // Part III: 0.5 pts each
-    scorePartIII = correctPartIIICount * 0.5;
-
-  } else if (examType === "TSA") {
-    // --- TSA Rules (Scaled based on weight, Max 10.0) ---
-    // Part I: 0.25 pts each
-    const rawI = correctPartICount * 0.25;
-    const maxRawI = totalPartICount * 0.25;
-
-    // Part II: 1 correct statement = 0.0, 2 correct = 0.2, 3 correct = 0.6, 4 correct = 1.0
-    let rawII = 0;
-    assignment.partIIQuestions.forEach((q) => {
-      const detail = partIIDetail[q.id];
-      let pts = 0;
-      if (detail.correctCount === 2) pts = 0.2;
-      else if (detail.correctCount === 3) pts = 0.6;
-      else if (detail.correctCount === 4) pts = 1.0;
-      detail.points = pts;
-      rawII += pts;
-    });
-    const maxRawII = totalPartIICount * 1.0;
-
-    // Part III: 0.75 pts each
-    const rawIII = correctPartIIICount * 0.75;
-    const maxRawIII = totalPartIIICount * 0.75;
-
-    const totalRaw = rawI + rawII + rawIII;
-    const maxRawTotal = maxRawI + maxRawII + maxRawIII;
-
-    if (maxRawTotal > 0) {
-      scorePartI = (rawI / maxRawTotal) * 10.0;
-      scorePartII = (rawII / maxRawTotal) * 10.0;
-      scorePartIII = (rawIII / maxRawTotal) * 10.0;
-    }
-
-  } else if (examType === "HSA") {
-    // --- HSA Rules (Flat equal weighting of each item, scaled to 10.0) ---
-    // Part I (MCQ): 1 point each
-    const rawI = correctPartICount * 1.0;
-    const maxRawI = totalPartICount * 1.0;
-
-    // Part II (True/False statements): 0.25 point per statement (1.0 point total per question)
-    let rawII = 0;
-    assignment.partIIQuestions.forEach((q) => {
-      const detail = partIIDetail[q.id];
-      const pts = detail.correctCount * 0.25;
-      detail.points = pts;
-      rawII += pts;
-    });
-    const maxRawII = totalPartIICount * 1.0;
-
-    // Part III (Short Answer): 1 point each
-    const rawIII = correctPartIIICount * 1.0;
-    const maxRawIII = totalPartIIICount * 1.0;
-
-    const totalRaw = rawI + rawII + rawIII;
-    const maxRawTotal = maxRawI + maxRawII + maxRawIII;
-
-    if (maxRawTotal > 0) {
-      scorePartI = (rawI / maxRawTotal) * 10.0;
-      scorePartII = (rawII / maxRawTotal) * 10.0;
-      scorePartIII = (rawIII / maxRawTotal) * 10.0;
-    }
-
-  } else if (examType === "QDA") {
-    // --- QDA Rules (Section Weights: MCQ 30%, T/F 30%, Short 40%) ---
-    let weightI = 0.3;
-    let weightII = 0.3;
-    let weightIII = 0.4;
-
-    // Redistribute weights if parts are missing
-    if (totalPartICount === 0) {
-      const extra = weightI / 2;
-      weightII += extra;
-      weightIII += extra;
-      weightI = 0;
-    }
-    if (totalPartIICount === 0) {
-      const extra = weightII / 2;
-      weightI += extra;
-      weightIII += extra;
-      weightII = 0;
-    }
-    if (totalPartIIICount === 0) {
-      const extra = weightIII / 2;
-      weightI += extra;
-      weightII += extra;
-      weightIII = 0;
-    }
-
-    // Recalculate weights dynamically in case multiple parts are missing
-    const activeWeightSum = weightI + weightII + weightIII;
-    if (activeWeightSum > 0) {
-      weightI = weightI / activeWeightSum;
-      weightII = weightII / activeWeightSum;
-      weightIII = weightIII / activeWeightSum;
-    }
-
-    const ratioI = totalPartICount > 0 ? (correctPartICount / totalPartICount) : 0;
-    const ratioII = totalPartIIStatementsCount > 0 ? (correctPartIIStatementsCount / totalPartIIStatementsCount) : 0;
-    const ratioIII = totalPartIIICount > 0 ? (correctPartIIICount / totalPartIIICount) : 0;
-
-    scorePartI = ratioI * weightI * 10.0;
-    scorePartII = ratioII * weightII * 10.0;
-    scorePartIII = ratioIII * weightIII * 10.0;
-
-    // Set points for individual Part II detail rendering
-    assignment.partIIQuestions.forEach((q) => {
-      const detail = partIIDetail[q.id];
-      detail.points = (detail.correctCount / 4) * (weightII * 10.0 / (totalPartIICount || 1));
-    });
-
-  } else if (examType === "BCA") {
-    // --- BCA Rules (Section Weights: MCQ 60%, Short Answer 40%, T/F 0%) ---
-    let weightI = 0.6;
-    let weightIII = 0.4;
-
-    if (totalPartICount === 0) {
-      weightIII = 1.0;
-      weightI = 0;
-    }
-    if (totalPartIIICount === 0) {
-      weightI = 1.0;
-      weightIII = 0;
-    }
-
-    const ratioI = totalPartICount > 0 ? (correctPartICount / totalPartICount) : 0;
-    const ratioIII = totalPartIIICount > 0 ? (correctPartIIICount / totalPartIIICount) : 0;
-
-    scorePartI = ratioI * weightI * 10.0;
-    scorePartII = 0; // T/F is ignored in BCA
-    scorePartIII = ratioIII * weightIII * 10.0;
-
-    assignment.partIIQuestions.forEach((q) => {
-      const detail = partIIDetail[q.id];
-      detail.points = 0;
-    });
-  }
 
   const rawScore = scorePartI + scorePartII + scorePartIII;
   // Round to 2 decimal places
@@ -555,7 +446,8 @@ export function gradeExamAttempt(
     scorePartIII: Math.round(scorePartIII * 100) / 100,
     partIResult,
     partIIDetail,
-    partIIIResult
+    partIIIResult,
+    essayScores: savedEssayScores,
   };
 
   return {
